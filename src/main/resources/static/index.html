@@ -14,18 +14,20 @@
     button { background: var(--dorado); border: 0; padding: 10px 14px; border-radius: 8px; cursor: pointer; font-weight: 700; }
     input, textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #ccc; margin: 8px 0 10px; }
     pre { background: #0f172a; color: #d1e7ff; padding: 10px; border-radius: 8px; white-space: pre-wrap; }
+    .hint { font-size: .9rem; color: #4b5563; margin-top: 6px; }
   </style>
 </head>
 <body>
 <header>
-  <h1>Perspicacia JW · Modo Chat Bíblico</h1>
+  <h1>Perspicacia JW · IA automática con base local</h1>
 </header>
 <main>
   <section class="card">
-    <h2>Consulta bíblica</h2>
+    <h2>Consulta bíblica automática</h2>
     <label for="pregunta">Escribe tu pregunta</label>
     <textarea id="pregunta" rows="3" placeholder="¿Qué enseña la Biblia sobre el perdón?"></textarea>
-    <button onclick="enviarPregunta()">Consultar</button>
+    <button onclick="enviarPregunta()">Responder con Perspicacia JW</button>
+    <p class="hint">Temas cargados: perdón, Reino de Dios, espíritu santo.</p>
     <h3>Respuesta</h3>
     <pre id="salida">Sin respuesta todavía.</pre>
   </section>
@@ -49,18 +51,28 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question })
     });
-    salida.textContent = JSON.stringify(await res.json(), null, 2);
+
+    const payload = await res.json();
+    if (!res.ok) {
+      salida.textContent = payload.error || 'No se pudo generar la respuesta.';
+      return;
+    }
+
+    salida.textContent = JSON.stringify(payload, null, 2);
   }
 
   async function comparar() {
     const verse = document.getElementById('versiculo').value.trim();
     const salida = document.getElementById('salidaComparar');
+
     const res = await fetch('/api/comparar', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ verse })
     });
-    salida.textContent = JSON.stringify(await res.json(), null, 2);
+
+    const payload = await res.json();
+    salida.textContent = JSON.stringify(payload, null, 2);
   }
 </script>
 </body>

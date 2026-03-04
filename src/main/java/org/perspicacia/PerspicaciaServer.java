@@ -8,9 +8,14 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
@@ -22,6 +27,7 @@ public class PerspicaciaServer {
     public static void main(String[] args) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
         server.createContext("/", new StaticHandler());
+
         server.createContext("/api/health", exchange -> {
             if (!"GET".equals(exchange.getRequestMethod())) {
                 sendMethodNotAllowed(exchange);
@@ -29,6 +35,7 @@ public class PerspicaciaServer {
             }
             sendJson(exchange, 200, "{\"status\":\"ok\"}");
         });
+
         server.createContext("/api/chat", exchange -> {
             if (!"POST".equals(exchange.getRequestMethod())) {
                 sendMethodNotAllowed(exchange);
@@ -42,48 +49,23 @@ public class PerspicaciaServer {
                 return;
             }
 
-            String answer;
-            if (question.toLowerCase(Locale.ROOT).contains("perd")) {
-                answer = "La Biblia enseña que el perdón es esencial para mantener una buena relación con Jehová y con los demás.";
-            } else {
-                answer = "Pregunta recibida. Amplía la base doctrinal para obtener una respuesta más precisa.";
-            }
-
-            String response = "{" +
-                    "\"answer\":\"" + escapeJson(answer) + "\"," +
-                    "\"references\":[" +
-                    "{\"source\":\"TNM\",\"citation\":\"Mateo 6:14, 15\",\"note\":\"Jehová espera que perdonemos para poder recibir su perdón.\"}," +
-                    "{\"source\":\"Perspicacia\",\"citation\":\"Perdón\",\"note\":\"El perdón bíblico implica cancelar deuda moral tras arrepentimiento genuino.\"}" +
-                    "]" +
-                    "}";
-            sendJson(exchange, 200, response);
+            Answer answer = KnowledgeBase.answer(question);
+            sendJson(exchange, 200, answer.toJson());
         });
+
         server.createContext("/api/temas", exchange -> {
             if (!"GET".equals(exchange.getRequestMethod())) {
                 sendMethodNotAllowed(exchange);
                 return;
             }
-            String query = exchange.getRequestURI().getQuery();
-            String topic = getQueryParam(query, "topic");
+
+            String topic = getQueryParam(exchange.getRequestURI().getQuery(), "topic");
             if (topic == null || topic.isBlank()) {
                 sendJson(exchange, 400, "{\"error\":\"Debe enviar ?topic=...\"}");
                 return;
             }
 
-            String highlights;
-            if (topic.toLowerCase(Locale.ROOT).contains("perdon")) {
-                highlights = "[\"El perdón imita la misericordia de Jehová.\",\"Promueve la unidad cristiana.\"]";
-            } else {
-                highlights = "[\"Tema no indexado todavía en esta versión inicial.\"]";
-            }
-
-            String response = "{" +
-                    "\"topic\":\"" + escapeJson(topic) + "\"," +
-                    "\"highlights\":" + highlights + "," +
-                    "\"references\":[{" +
-                    "\"source\":\"TNM\",\"citation\":\"Santiago 1:19, 20\",\"note\":\"Escuchar antes de hablar ayuda a mantener la paz.\"" +
-                    "}]" +
-                    "}";
+            String response = KnowledgeBase.topicToJson(topic);
             sendJson(exchange, 200, response);
         });
 
@@ -142,16 +124,15 @@ public class PerspicaciaServer {
                 return;
             }
 
+            Answer answer = KnowledgeBase.answer(assignment);
             String response = "{" +
                     "\"assignment\":\"" + escapeJson(assignment) + "\"," +
                     "\"ideas\":[" +
                     "\"Inicia con una pregunta que conecte con la vida diaria.\"," +
                     "\"Usa un versículo principal y dos complementarios.\"," +
-                    "\"Termina con una aplicación práctica para la congregación.\"" +
+                    "\"Concluye con una aplicación concreta para esta semana.\"" +
                     "]," +
-                    "\"references\":[{" +
-                    "\"source\":\"La Atalaya\",\"citation\":\"w21.10 párrs. 8-10\",\"note\":\"Perdonar contribuye a la paz congregacional y familiar.\"" +
-                    "}]" +
+                    "\"base_answer\":" + answer.toJson() +
                     "}";
             sendJson(exchange, 200, response);
         });
@@ -187,6 +168,166 @@ public class PerspicaciaServer {
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(bytes);
             }
+        }
+    }
+
+    static class Reference {
+        final String source;
+        final String citation;
+        final String note;
+
+        Reference(String source, String citation, String note) {
+            this.source = source;
+            this.citation = citation;
+            this.note = note;
+        }
+
+        String toJson() {
+            return "{" +
+                    "\"source\":\"" + escapeJson(source) + "\"," +
+                    "\"citation\":\"" + escapeJson(citation) + "\"," +
+                    "\"note\":\"" + escapeJson(note) + "\"" +
+                    "}";
+        }
+    }
+
+    static class Entry {
+        final String topic;
+        final List<String> keywords;
+        final String summary;
+        final List<Reference> references;
+
+        Entry(String topic, List<String> keywords, String summary, List<Reference> references) {
+            this.topic = topic;
+            this.keywords = keywords;
+            this.summary = summary;
+            this.references = references;
+        }
+    }
+
+    static class Answer {
+        final String answer;
+        final List<Reference> references;
+
+        Answer(String answer, List<Reference> references) {
+            this.answer = answer;
+            this.references = references;
+        }
+
+        String toJson() {
+            StringBuilder refs = new StringBuilder("[");
+            for (int i = 0; i < references.size(); i++) {
+                refs.append(references.get(i).toJson());
+                if (i < references.size() - 1) refs.append(",");
+            }
+            refs.append("]");
+
+            return "{" +
+                    "\"answer\":\"" + escapeJson(answer) + "\"," +
+                    "\"references\":" + refs +
+                    "}";
+        }
+    }
+
+    static class KnowledgeBase {
+        private static final List<Entry> ENTRIES = List.of(
+                new Entry(
+                        "Perdón",
+                        Arrays.asList("perdon", "perdón", "ofensa", "rencor", "reconciliar"),
+                        "El perdón cristiano no minimiza la falta, pero busca restaurar la paz cuando hay arrepentimiento y misericordia.",
+                        List.of(
+                                new Reference("TNM", "Mateo 6:14, 15", "Jehová espera que perdonemos para recibir su perdón."),
+                                new Reference("Perspicacia", "Perdón", "Perdonar puede implicar cancelar la deuda moral al arrepentido."),
+                                new Reference("La Atalaya", "w21.10 párrs. 8-10", "El perdón protege la unidad de la congregación.")
+                        )
+                ),
+                new Entry(
+                        "Reino de Dios",
+                        Arrays.asList("reino", "gobierno", "jesus rey", "mesias", "mesiánico"),
+                        "El Reino de Dios es un gobierno real en manos de Cristo que santifica el nombre de Jehová y trae justicia.",
+                        List.of(
+                                new Reference("TNM", "Mateo 6:9, 10", "Jesús enseñó a orar por la venida del Reino."),
+                                new Reference("Perspicacia", "Reino de Dios", "Es un gobierno celestial con autoridad legítima sobre la humanidad."),
+                                new Reference("Daniel", "Daniel 2:44", "El Reino no será pasado a ningún otro pueblo.")
+                        )
+                ),
+                new Entry(
+                        "Espíritu santo",
+                        Arrays.asList("espiritu santo", "espíritu santo", "fuerza activa", "espiritu"),
+                        "El espíritu santo es la fuerza activa de Jehová; él la usa para guiar, fortalecer y cumplir su voluntad.",
+                        List.of(
+                                new Reference("TNM", "Hechos 1:8", "Los discípulos recibirían poder mediante espíritu santo."),
+                                new Reference("Perspicacia", "Espíritu", "Describe la acción de la fuerza activa de Dios."),
+                                new Reference("La Atalaya", "w19.11 párr. 14", "Pedir espíritu santo ayuda a cultivar cualidades cristianas.")
+                        )
+                )
+        );
+
+        static Answer answer(String question) {
+            String normalized = normalize(question);
+            List<ScoredEntry> scored = new ArrayList<>();
+
+            for (Entry entry : ENTRIES) {
+                int score = 0;
+                for (String keyword : entry.keywords) {
+                    String token = normalize(keyword);
+                    if (normalized.contains(token)) {
+                        score += token.length();
+                    }
+                }
+                if (score > 0) {
+                    scored.add(new ScoredEntry(entry, score));
+                }
+            }
+
+            scored.sort(Comparator.comparingInt((ScoredEntry s) -> s.score).reversed());
+
+            if (scored.isEmpty()) {
+                return new Answer(
+                        "Aún no tengo suficiente contenido para ese tema en la base Perspicacia JW local. Prueba con: perdón, Reino de Dios o espíritu santo.",
+                        List.of(new Reference("Perspicacia", "Guía de estudio", "Amplía la base con más entradas doctrinales para mejorar cobertura."))
+                );
+            }
+
+            Entry best = scored.get(0).entry;
+            String response = "Según Perspicacia JW sobre '" + best.topic + "': " + best.summary;
+            return new Answer(response, best.references);
+        }
+
+        static String topicToJson(String topic) {
+            Answer answer = answer(topic);
+            String highlights = "[\"" + escapeJson(answer.answer) + "\"]";
+            StringBuilder refs = new StringBuilder("[");
+            for (int i = 0; i < answer.references.size(); i++) {
+                refs.append(answer.references.get(i).toJson());
+                if (i < answer.references.size() - 1) refs.append(",");
+            }
+            refs.append("]");
+
+            return "{" +
+                    "\"topic\":\"" + escapeJson(topic) + "\"," +
+                    "\"highlights\":" + highlights + "," +
+                    "\"references\":" + refs +
+                    "}";
+        }
+
+        private static String normalize(String text) {
+            return text.toLowerCase(Locale.ROOT)
+                    .replace("á", "a")
+                    .replace("é", "e")
+                    .replace("í", "i")
+                    .replace("ó", "o")
+                    .replace("ú", "u");
+        }
+    }
+
+    static class ScoredEntry {
+        final Entry entry;
+        final int score;
+
+        ScoredEntry(Entry entry, int score) {
+            this.entry = entry;
+            this.score = score;
         }
     }
 
@@ -229,7 +370,7 @@ public class PerspicaciaServer {
         for (String pair : pairs) {
             String[] kv = pair.split("=", 2);
             if (kv.length == 2 && kv[0].equals(key)) {
-                return kv[1].replace("+", " ");
+                return URLDecoder.decode(kv[1], StandardCharsets.UTF_8);
             }
         }
         return null;
