@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Perspicacia JW</title>
+  <style>
+    :root { --azul:#1e4e8c; --dorado:#d8b25b; --bg:#f6f8fc; }
+    body { font-family: Arial, sans-serif; background: var(--bg); margin: 0; color: #222; }
+    header { background: var(--azul); color: white; padding: 18px; }
+    header h1 { margin: 0; font-size: 1.4rem; }
+    main { max-width: 900px; margin: 20px auto; padding: 0 16px; }
+    .card { background: white; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 3px 8px rgba(0,0,0,.08); }
+    button { background: var(--dorado); border: 0; padding: 10px 14px; border-radius: 8px; cursor: pointer; font-weight: 700; }
+    input, textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #ccc; margin: 8px 0 10px; }
+    pre { background: #0f172a; color: #d1e7ff; padding: 10px; border-radius: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Perspicacia JW · Modo Chat Bíblico</h1>
+</header>
+<main>
+  <section class="card">
+    <h2>Consulta bíblica</h2>
+    <label for="pregunta">Escribe tu pregunta</label>
+    <textarea id="pregunta" rows="3" placeholder="¿Qué enseña la Biblia sobre el perdón?"></textarea>
+    <button onclick="enviarPregunta()">Consultar</button>
+    <h3>Respuesta</h3>
+    <pre id="salida">Sin respuesta todavía.</pre>
+  </section>
+
+  <section class="card">
+    <h2>Comparador de versículos</h2>
+    <input id="versiculo" value="Juan 3:16" />
+    <button onclick="comparar()">Comparar</button>
+    <pre id="salidaComparar">Sin comparación todavía.</pre>
+  </section>
+</main>
+
+<script>
+  async function enviarPregunta() {
+    const question = document.getElementById('pregunta').value.trim();
+    const salida = document.getElementById('salida');
+    if (!question) return (salida.textContent = 'Escribe una pregunta.');
+
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question })
+    });
+    salida.textContent = JSON.stringify(await res.json(), null, 2);
+  }
+
+  async function comparar() {
+    const verse = document.getElementById('versiculo').value.trim();
+    const salida = document.getElementById('salidaComparar');
+    const res = await fetch('/api/comparar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verse })
+    });
+    salida.textContent = JSON.stringify(await res.json(), null, 2);
+  }
+</script>
+</body>
+</html>
